@@ -284,8 +284,8 @@ class SatelliteConfigService:
             "CCSDS Concatenated": "ax25",  # CCSDS uses different decoder
             "CCSDS Reed-Solomon": "ax25",
             "CCSDS Uncoded": "ax25",
-            "AO-40 FEC": "ax25",
-            "AO-40 FEC short": "ax25",
+            "AO-40 FEC": "ao40_fec",
+            "AO-40 FEC short": "ao40_fec_short",
             "NGHam": "ax25",
             "NGHam no Reed Solomon": "ax25",
             # Add more mappings as needed

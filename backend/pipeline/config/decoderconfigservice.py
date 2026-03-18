@@ -267,6 +267,8 @@ class DecoderConfigService:
             return "geoscan"
         elif "USP" in description_upper:
             return "usp"
+        elif "AO-40" in description_upper or "FUNCUBE" in description_upper:
+            return "ao40_fec"
         elif "DOKA" in description_upper or "CCSDS" in description_upper:
             return "doka"
         elif "G3RUH" in description_upper or "APRS" in description_upper:
@@ -279,6 +281,8 @@ class DecoderConfigService:
             return "geoscan"
         elif "USP" in mode_upper:
             return "usp"
+        elif "AO-40" in mode_upper or "FUNCUBE" in mode_upper:
+            return "ao40_fec"
         elif "DOKA" in mode_upper:
             return "doka"
         elif "AX.25" in mode_upper or "AX25" in mode_upper:

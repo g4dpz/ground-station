@@ -96,6 +96,7 @@ from typing import Any, Dict, Optional, Tuple
 from .ax25parser import AX25Parser
 from .ccsdsparser import CCSDSParser
 from .cspparser import CSPParser
+from .parsers.funcube import FUNcubeParser
 from .parsers.geoscan import GeoscanParser
 from .payloadanalyzers import PayloadAnalyzer
 
@@ -126,6 +127,12 @@ class TelemetryParser:
         self.csp_parser = CSPParser()
         self.ccsds_parser = CCSDSParser()
         self.payload_parsers: Dict[Any, Any] = {}  # protocol-aware registry
+
+        # Register FUNcube-1 (AO-73) telemetry parser for AO-40 FEC frames
+        _funcube = FUNcubeParser()
+        self.register_payload_parser(("ao40_fec", "FUNcube-1", None), _funcube)
+        self.register_payload_parser(("ao40_fec", "AO-73", None), _funcube)
+
         logger.debug("Telemetry parser initialized (protocol-agnostic)")
 
     def register_payload_parser(self, identifier, parser):
@@ -185,7 +192,7 @@ class TelemetryParser:
 
         # Choose protocol
         protocol = None
-        if protocol_hint in ("ax25", "csp", "ccsds", "proprietary"):
+        if protocol_hint in ("ax25", "csp", "ccsds", "proprietary", "ao40_fec"):
             protocol = protocol_hint
         else:
             # Auto-detect in simple order
@@ -439,6 +446,35 @@ class TelemetryParser:
                 result["telemetry"] = self._fallback_telemetry(payload)
                 result["parser"] = "raw"
 
+            result["success"] = True
+            result["raw"] = {
+                "packet_hex": packet_bytes.hex(),
+                "payload_hex": payload.hex(),
+                "payload_length": len(payload),
+            }
+            return result
+
+        # AO-40 FEC protocol — no standard header; delegate directly to satellite parser
+        if protocol == "ao40_fec":
+            payload = packet_bytes
+            payload_parser = self._select_payload_parser_protocol(
+                protocol="ao40_fec",
+                sat_hint=sat_hint,
+                service_id=None,
+                legacy_hint=parser_hint,
+            )
+            if payload_parser:
+                try:
+                    data = payload_parser.parse(payload)
+                    result["telemetry"] = data
+                    result["parser"] = f"ao40_fec+{payload_parser.__class__.__name__}"
+                except Exception as e:
+                    logger.warning(f"AO-40 FEC payload parser failed: {e}, falling back to hex")
+                    result["telemetry"] = self._fallback_telemetry(payload)
+                    result["parser"] = "raw"
+            else:
+                result["telemetry"] = self._fallback_telemetry(payload)
+                result["parser"] = "raw"
             result["success"] = True
             result["raw"] = {
                 "packet_hex": packet_bytes.hex(),

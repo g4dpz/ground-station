@@ -90,6 +90,7 @@ os.environ.setdefault("GR_BUFFER_TYPE", "vmcirc_mmap_tmpfile")
 from gnuradio import blocks, gr  # noqa: E402
 from satellites.components.deframers.ax25_deframer import ax25_deframer  # noqa: E402
 from satellites.components.deframers.ccsds_rs_deframer import ccsds_rs_deframer  # noqa: E402
+from satellites.components.deframers.ao40_fec_deframer import ao40_fec_deframer  # noqa: E402
 from satellites.components.demodulators.bpsk_demodulator import bpsk_demodulator  # noqa: E402
 from scipy import signal  # noqa: E402
 
@@ -383,6 +384,11 @@ class BPSKFlowgraph(gr.top_block):
                     options=options,
                 )
                 frame_info = "CCSDS_RS(sz=223,dual)"
+            elif self.framing == "ao40_fec":
+                # AO-40 FEC uses CCSDS convolutional code + Reed-Solomon with interleaving
+                # Used by FUNcube-1 (AO-73) and other AMSAT satellites
+                deframer = ao40_fec_deframer(options=options)
+                frame_info = "AO40_FEC"
             else:  # ax25 (default)
                 # Standard AX.25 with G3RUH scrambler
                 deframer = ax25_deframer(g3ruh_scrambler=True, options=options)
@@ -706,9 +712,11 @@ class BPSKDecoder(BaseDecoderProcess):
         }
 
     def _get_payload_protocol(self):
-        """BPSK uses CCSDS for DOKA, AX.25 otherwise"""
+        """BPSK uses CCSDS for DOKA, ao40_fec for AO-40 FEC, AX.25 otherwise"""
         if self.framing == "doka":
             return "ccsds"
+        elif self.framing == "ao40_fec":
+            return "ao40_fec"
         return "ax25"
 
     def _is_vfo_in_sdr_bandwidth(self, vfo_center, sdr_center, sdr_sample_rate):

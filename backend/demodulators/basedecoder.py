@@ -621,6 +621,8 @@ class BaseDecoder:
         if hasattr(self, "framing"):
             if self.framing == "doka":
                 return "ccsds"
+            elif self.framing == "ao40_fec":
+                return "ao40_fec"
             elif self.framing in ["ax25", "usp"]:
                 return "ax25"
             elif self.framing in ["ax100_rs", "ax100_asm"]:
