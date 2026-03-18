@@ -54,6 +54,7 @@ class TestAo40FecProtocolBranch:
         assert "ao40_fec" in result["parser"]
         assert "telemetry" in result
         assert result["telemetry"]["format"] == "funcube"
+        assert result["telemetry"]["frame_type"] == 0
 
     def test_256_byte_frame_ao73(self):
         payload = bytes(256)
@@ -139,4 +140,7 @@ class TestAo40FecEdgeCases:
         result = self.tp.parse(payload, protocol_hint="ao40_fec", sat_hint="AO-73")
         assert result["success"] is True
         assert result["telemetry"]["format"] == "funcube"
+        assert result["telemetry"]["frame_type"] == 255
         assert len(result["telemetry"]["values"]) > 0
+        # Frame type 255 is non-WOD
+        assert "wod_samples" not in result["telemetry"]

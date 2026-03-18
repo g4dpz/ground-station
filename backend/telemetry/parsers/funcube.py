@@ -243,6 +243,32 @@ REALTIME_LAYOUT: List[Field] = [
 
 
 # ---------------------------------------------------------------------------
+# WOD (Whole Orbit Data) field layout — from WholeOrbitDataEntity.java
+# 14 fields, all LINEAR calibration, 184 bits per sample
+# ---------------------------------------------------------------------------
+
+WOD_LAYOUT: List[Field] = [
+    # Chassis/panel temperatures (12-bit)
+    Field("black_chassis_temp", 12, CalType.LINEAR, "°C", scale=-0.024, bias=75.244, subsystem="WOD"),
+    Field("silver_chassis_temp", 12, CalType.LINEAR, "°C", scale=-0.024, bias=74.750, subsystem="WOD"),
+    Field("black_panel_temp", 12, CalType.LINEAR, "°C", scale=-0.024, bias=75.039, subsystem="WOD"),
+    Field("silver_panel_temp", 12, CalType.LINEAR, "°C", scale=-0.024, bias=75.987, subsystem="WOD"),
+    # Solar panel temperatures (10-bit)
+    Field("solar_panel_temp_x_plus", 10, CalType.LINEAR, "°C", scale=-0.2073, bias=158.239, subsystem="WOD"),
+    Field("solar_panel_temp_x_minus", 10, CalType.LINEAR, "°C", scale=-0.2073, bias=158.227, subsystem="WOD"),
+    Field("solar_panel_temp_y_plus", 10, CalType.LINEAR, "°C", scale=-0.2076, bias=158.656, subsystem="WOD"),
+    Field("solar_panel_temp_y_minus", 10, CalType.LINEAR, "°C", scale=-0.2087, bias=159.045, subsystem="WOD"),
+    # EPS values (16-bit)
+    Field("solar_panel_x_voltage", 16, CalType.LINEAR, "V", scale=0.001, bias=0.0, subsystem="WOD"),
+    Field("solar_panel_y_voltage", 16, CalType.LINEAR, "V", scale=0.001, bias=0.0, subsystem="WOD"),
+    Field("solar_panel_z_voltage", 16, CalType.LINEAR, "V", scale=0.001, bias=0.0, subsystem="WOD"),
+    Field("total_photo_current", 16, CalType.LINEAR, "mA", scale=0.01, bias=0.0, subsystem="WOD"),
+    Field("battery_voltage", 16, CalType.LINEAR, "V", scale=0.001, bias=0.0, subsystem="WOD"),
+    Field("total_system_current", 16, CalType.LINEAR, "mA", scale=0.01, bias=0.0, subsystem="WOD"),
+]
+
+
+# ---------------------------------------------------------------------------
 # Bitstream reader
 # ---------------------------------------------------------------------------
 
@@ -333,8 +359,9 @@ class FUNcubeParser:
             payload: Raw frame bytes (expected 256 bytes).
 
         Returns:
-            Parsed telemetry dict with "values" and "raw_fields" keys,
-            or an error dict if the frame size is wrong.
+            Parsed telemetry dict with "values", "raw_fields", and
+            "frame_type" keys. WOD frames (types 0–11) also include
+            "wod_samples". Returns an error dict if the frame size is wrong.
         """
         if len(payload) != self.FRAME_SIZE:
             return {
@@ -342,7 +369,13 @@ class FUNcubeParser:
                 "length": len(payload),
             }
 
+        # Byte 0 is the frame type (per FCDW: hexString.substring(2,...))
+        frame_type = payload[0]
+
         reader = _BitReader(payload)
+        # Skip the frame type byte before reading the realtime block
+        reader.read_uint(8)
+
         values: Dict[str, Any] = {}
         raw_fields: Dict[str, int] = {}
 
@@ -368,9 +401,46 @@ class FUNcubeParser:
             except Exception as e:
                 values[field.name] = {"error": str(e)}
 
-        return {
+        result: Dict[str, Any] = {
             "format": "funcube",
             "length": len(payload),
+            "frame_type": frame_type,
             "values": values,
             "raw_fields": raw_fields,
         }
+
+        # WOD frames (types 0–11): extract WOD samples from payload after realtime block
+        if 0 <= frame_type <= 11:
+            result["wod_samples"] = self._parse_wod_samples(reader)
+
+        return result
+
+    def _parse_wod_samples(self, reader: _BitReader) -> List[Dict[str, Any]]:
+        """Extract WOD samples from the remaining bitstream after the realtime block.
+
+        Each sample is 184 bits (14 fields). With 1640 payload bits available
+        (bytes 51–255), this yields floor(1640/184) = 8 complete samples.
+        """
+        remaining_bits = (self.FRAME_SIZE * 8) - reader.pos
+        num_samples = remaining_bits // 184
+        samples: List[Dict[str, Any]] = []
+
+        for _ in range(num_samples):
+            sample: Dict[str, Any] = {}
+            try:
+                for field in WOD_LAYOUT:
+                    raw = reader.read_uint(field.bits)
+                    calibrated = self._calibrate(field, raw)
+                    if isinstance(calibrated, float):
+                        calibrated = round(calibrated, 4)
+                    sample[field.name] = {
+                        "value": calibrated,
+                        "raw": raw,
+                        "unit": field.unit,
+                    }
+            except Exception:
+                # Partial sample due to corrupted frame — skip it
+                break
+            samples.append(sample)
+
+        return samples

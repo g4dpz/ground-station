@@ -155,20 +155,27 @@ class TestEndToEndParsing:
         assert "FUNcubeParser" in result["parser"]
         assert result["telemetry"]["format"] == "funcube"
         assert result["telemetry"]["length"] == 256
+        assert result["telemetry"]["frame_type"] == 0
         assert len(result["telemetry"]["values"]) > 0
         assert len(result["telemetry"]["raw_fields"]) > 0
+        # All-zeros has frame_type=0 → WOD frame
+        assert "wod_samples" in result["telemetry"]
 
     def test_all_ff_frame(self):
         result = self.tp.parse(bytes([0xFF] * 256), protocol_hint="ao40_fec", sat_hint="AO-73")
         assert result["success"] is True
         assert "FUNcubeParser" in result["parser"]
         assert result["telemetry"]["format"] == "funcube"
+        assert result["telemetry"]["frame_type"] == 255
+        # Frame type 255 is non-WOD
+        assert "wod_samples" not in result["telemetry"]
 
     def test_random_256_byte_frame(self):
         payload = os.urandom(256)
         result = self.tp.parse(payload, protocol_hint="ao40_fec", sat_hint="FUNcube-1")
         assert result["success"] is True
         assert result["telemetry"]["format"] == "funcube"
+        assert result["telemetry"]["frame_type"] == payload[0]
         # Verify raw section
         assert result["raw"]["packet_hex"] == payload.hex()
         assert result["raw"]["payload_length"] == 256
@@ -204,3 +211,63 @@ class TestEndToEndParsing:
         ]
         for field in expected_fields:
             assert field in values, f"Missing field: {field}"
+
+
+class TestWODPipeline:
+    """WOD frames through the TelemetryParser pipeline (Req 7.1, 7.2, 7.3)."""
+
+    def setup_method(self):
+        self.tp = TelemetryParser()
+
+    def _make_pipeline_frame(self, frame_type):
+        payload = bytearray(256)
+        payload[0] = frame_type
+        return bytes(payload)
+
+    def test_wod_frame_through_pipeline(self):
+        """WOD frame (type 3) through pipeline produces wod_samples with 8 samples."""
+        result = self.tp.parse(
+            self._make_pipeline_frame(3),
+            protocol_hint="ao40_fec",
+            sat_hint="FUNcube-1",
+        )
+        assert result["success"] is True
+        assert "FUNcubeParser" in result["parser"]
+        assert result["telemetry"]["frame_type"] == 3
+        assert "wod_samples" in result["telemetry"]
+        assert len(result["telemetry"]["wod_samples"]) == 8
+
+    def test_non_wod_frame_through_pipeline(self):
+        """Non-WOD frame (type 15) through pipeline has no wod_samples."""
+        result = self.tp.parse(
+            self._make_pipeline_frame(15),
+            protocol_hint="ao40_fec",
+            sat_hint="AO-73",
+        )
+        assert result["success"] is True
+        assert result["telemetry"]["frame_type"] == 15
+        assert "wod_samples" not in result["telemetry"]
+
+    def test_wod_frame_type_present_in_pipeline(self):
+        """frame_type is always present in pipeline telemetry output."""
+        for ft in [0, 5, 11, 12, 20, 255]:
+            result = self.tp.parse(
+                self._make_pipeline_frame(ft),
+                protocol_hint="ao40_fec",
+                sat_hint="FUNcube-1",
+            )
+            assert result["telemetry"]["frame_type"] == ft
+
+    def test_wod_samples_structure_through_pipeline(self):
+        """WOD samples through pipeline have correct field structure."""
+        result = self.tp.parse(
+            self._make_pipeline_frame(7),
+            protocol_hint="ao40_fec",
+            sat_hint="FUNcube-1",
+        )
+        for sample in result["telemetry"]["wod_samples"]:
+            assert len(sample) == 14
+            for name, entry in sample.items():
+                assert "value" in entry
+                assert "raw" in entry
+                assert "unit" in entry
